@@ -5,18 +5,25 @@
 
 ## [Unreleased]
 
-### 修复与优化
+## [1.1.0] - 2026-11-29
 
-- `fix(build/ci)`: 修复 `CMakeLists.txt` 覆盖外部 `CMAKE_C_FLAGS` 导致 Sanitizer 构建未生效的问题；GitHub Actions CI 升级为 **Release / ASan+UBSan+LSan / TSan** 三路并行门禁（`actions/checkout@v5`）。
-- `fix(gateway/mqtt/utils)`: 心跳活跃时间戳与超时判定改用 `CLOCK_MONOTONIC` 免疫系统时钟跳变；心跳批关闭上限调整为 48 并支持多轮排空防止撑爆 self-pipe；修复 `mqtt_cache_flush()` 仅循环 4 轮可能遗留离线缓存、持 `g_mqtt.lock` 期间写日志、`task_queue_init()` 二次初始化池容量缩水与 `on_frame_complete()` 最小帧长校验不严等隐患；`json_extract()` 拒绝超长非字符串截断，`sanitize_json_string()` 过滤 `>=0x7F` 字节。
+核心热路径全面 O(1) 化与可观测性升级版本，补齐 `v1.0.1` 同机 A/B 压测对比、三级负载验证与 GitHub Actions `Release / ASan+UBSan+LSan / TSan` 三路并行门禁（全量 17/17 CTest 全绿）。
+
+### 新增与优化
+
 - `perf(core)`: `epoll_worker` / `packet_parser` / `conn_manager` 全面升级为 1024 桶 O(1) 哈希索引，消除 `on_frame_complete()` 每帧跨模块加锁；`ringbuffer` 改用双段 `memcpy`，`packet_parser` `STATE_WAIT_PAYLOAD` 批量读取；`handle_config()` 改用栈上 `packet_encode_raw()` 零堆分配并降低常规路径 `LOG_INFO`；开启 `TCP_NODELAY` 与 `FD_CLOEXEC`，支持命令行传参配置文件路径与自动创建单层日志目录。
 - `perf(pipeline)`: `business_handler` 改用 `memchr()` 向量化查找、`JSON_EXTRACT_LIT` 编译期键长度与零 `snprintf` 分段 `memcpy` 组装；`epoll_worker` 保存直连 `parse_ctx*` 指针走 `packet_parser_feed_ctx()` 并消除重复 `fcntl`；`packet_parser` 批量跳过前导垃圾并按状态批量读取 `LEN`/`CRC`；`task_queue` 仅在 `g_waiters > 0` 时调用 `pthread_cond_signal`；`mqtt_client` 离线缓存改用单块连续分配减少 50% 堆分配。
 - `feat(observability)`: 新增全链路无锁/低开销统计接口与 `SIGUSR1` 运行时统计快照（停机时自动汇总），新增运维诊断脚本 `tools/gateway_stats.sh`。
-- `test(unit/integration)`: 全部集成与 soak 脚本支持 `IOT_GATEWAY_BIN` 环境变量并消除端口 `8084` 冲突；扩充 `unit_tests` / `unit_business` / `unit_task_queue` / `unit_fd_util` 用例与 `shell_syntax_check`。
+- `test/bench(stress)`: `stress_test.py` 新增多进程发包（`--workers`）、批量写缓冲（`--batch-size`）、不限频饱和模式（`--fps 0`）及网关侧 `/proc` CPU/RSS + `SIGUSR1` 自动闭环对账（`--gateway-pid`）；500 并发高负载下 `0x03` RTT P50 较 `v1.0.1` 降低 **94.3%**（`101.94 → 5.82 ms`），极限饱和吞吐提升 **85.9%**（`15.1 万 → 28.1 万帧/秒`）、单万帧 CPU 开销降低 **41.4%**。
+
+### 修复与重构
+
+- `fix(build/ci)`: 修复 `CMakeLists.txt` 覆盖外部 `CMAKE_C_FLAGS` 导致 Sanitizer 构建未生效的问题；GitHub Actions CI 升级为 **Release / ASan+UBSan+LSan / TSan** 三路并行门禁（`actions/checkout@v5`）。
 - `fix(gateway/signals)`: 后台线程启动前通过 `pthread_sigmask` 屏蔽异步信号，将 `SIGTERM`/`SIGINT`/`SIGUSR1` 收敛至 epoll 主线程处理；调整事件循环统计与停机检测顺序，`tools/gateway_stats.sh` 改为日志计数增量等待并在生命周期集成测试中端到端验证。
+- `fix(gateway/mqtt/utils)`: 心跳活跃时间戳与超时判定改用 `CLOCK_MONOTONIC` 免疫系统时钟跳变；心跳批关闭上限调整为 48 并支持多轮排空防止撑爆 self-pipe；修复 `mqtt_cache_flush()` 仅循环 4 轮可能遗留离线缓存、持 `g_mqtt.lock` 期间写日志、`task_queue_init()` 二次初始化池容量缩水与 `on_frame_complete()` 最小帧长校验不严等隐患；`json_extract()` 拒绝超长非字符串截断，`sanitize_json_string()` 过滤 `>=0x7F` 字节。
 - `refactor(parser)`: 合并 `packet_parser` `parser_consume_byte()` 与 `parser_run()` 批量状态分支消除不可达死代码，补充重叠/伪帧头滑动同步单测。
-- `docs/chore`: 同步 `README`/CI/架构与协议文档（17/17 用例口径、流式批量拆包、`packet_encode_raw()`、`rand_r` 等）并补充首页文档导航；移除冗余 `.gitkeep` 与仓库 `.gitignore` 中的本地工具规则。
-- `test/bench(stress)`: `stress_test.py` 新增多进程发包（`--workers`）、批量写缓冲（`--batch-size`）、不限频饱和模式（`--fps 0`）及网关侧 `/proc` CPU/RSS + `SIGUSR1` 自动闭环对账（`--gateway-pid`）；完成 `v1.0.1` 与当前版本同机 500 连接高并发/饱和 A/B 实测并归档至 `README.md` 与 `docs/test-report.md`。
+- `test(unit/integration)`: 全部集成与 soak 脚本支持 `IOT_GATEWAY_BIN` 环境变量并消除端口 `8084` 冲突；扩充 `unit_tests` / `unit_business` / `unit_task_queue` / `unit_fd_util` 用例与 `shell_syntax_check`（共 17 项）。
+- `docs/chore`: 将原问答体文档重构为工程决策复盘 [docs/design-decisions.md](docs/design-decisions.md)；同步 `README`/CI/架构/协议与压测报告口径并补充首页文档导航；移除冗余 `.gitkeep` 与仓库 `.gitignore` 中的本地工具规则。
 
 ## [1.0.1] - 2026-11-24
 

@@ -4,7 +4,7 @@ set(CMAKE_C_FLAGS_DEBUG "-g" CACHE STRING "Flags used by the C compiler during D
 set(CMAKE_C_FLAGS_RELEASE "-O2" CACHE STRING "Flags used by the C compiler during Release builds.")
 
 project(iot-gateway
-    VERSION 1.0.1
+    VERSION 1.1.0
     DESCRIPTION "Linux Industrial IoT TCP Communication Gateway"
     LANGUAGES C
 )
