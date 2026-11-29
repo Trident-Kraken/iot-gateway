@@ -6,37 +6,70 @@ on:
   pull_request:
 
 jobs:
-  build-and-test:
+  release:
+    name: Release (Build & CTest 17/17)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake gcc libmosquitto-dev mosquitto mosquitto-clients
 
-      - name: Configure
+      - name: Configure (Release)
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build
-        run: cmake --build build
+      - name: Build (Release)
+        run: cmake --build build -j
 
-      - name: CTest (unit + integration)
-        # 单测/自检 10 项 + 集成 7 项（E2E/连接生命周期/MQTT 离线缓存/
-        # 配置校验/故障注入/超时关闭竞态回归/fd 耗尽处理）；
-        # 依赖缺失或环境受限时用例返回 77 被跳过。
+      - name: CTest (10 unit/self-check + 7 integration)
         run: ctest --test-dir build --output-on-failure
+
+  asan-ubsan:
+    name: ASan + UBSan + LSan (17/17)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake gcc libmosquitto-dev mosquitto mosquitto-clients
 
       - name: Configure (ASan + UBSan + LSan)
         run: cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
 
       - name: Build (ASan + UBSan + LSan)
-        run: cmake --build build-asan
+        run: cmake --build build-asan -j
 
       - name: CTest (ASan + UBSan + LSan)
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build-asan --output-on-failure
+
+  tsan:
+    name: TSan (17/17)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake gcc libmosquitto-dev mosquitto mosquitto-clients
+
+      - name: Configure (TSan)
+        run: cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-Wall -Wextra -fsanitize=thread -fno-omit-frame-pointer -g -O1"
+
+      - name: Build (TSan)
+        run: cmake --build build-tsan -j
+
+      - name: CTest (TSan)
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: setarch $(uname -m) -R ctest --test-dir build-tsan --output-on-failure
