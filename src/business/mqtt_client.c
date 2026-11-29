@@ -233,11 +233,11 @@ static int mqtt_cache_flush(struct mosquitto *mosq)
 }
 
 /**
- * @brief libmosquitto PUBACK/PUBCOMP 回调（QoS 1/2 确认）。
+ * @brief libmosquitto 发布完成回调。
  *
- * QoS 0 无确认报文，不会触发本回调；QoS 1/2 时每条消息确认后回调一次，
- * 用于日志观测确认/重传是否按预期工作。重传本身由 mosquitto_loop() 的
- * inflight 机制处理，无需业务代码干预。
+ * libmosquitto 在 QoS 0 下于报文写入本地 socket 后回调一次，在 QoS 1/2 下
+ * 于收到 Broker PUBACK/PUBCOMP 后回调一次；用于统计与观测实际发出确认数。
+ * QoS 1/2 重传由 mosquitto_loop() 的 inflight 机制处理，无需业务代码干预。
  */
 static void on_publish(struct mosquitto *mosq, void *userdata, int mid)
 {
