@@ -8,7 +8,7 @@
 
 | 项 | 值 |
 |---|---|
-| 系统 | Ubuntu 24.04（WSL2 内核），x86_64 |
+| 系统 | Ubuntu 24.04（WSL2 内核），x86_64（AMD Ryzen 7 4800H，分配 8 逻辑核） |
 | 编译器 | GCC 13.3.0（`-Wall -Wextra`，C11） |
 | CMake | 4.3.3 |
 | Python | 3.12.3 |
@@ -18,15 +18,15 @@
 
 ---
 
-## 2. 最新全量回归（Release / ASan / TSan 三重门槛）
+## 2. 最新全量回归（Release / ASan+UBSan+LSan / TSan 本地与 CI 三重门禁）
 
-在最近一次全仓缺陷修复后，使用 `-Wall -Wextra` 编译全部目标（零错误、零警告），执行 17 项 CTest（10 项单元测试/脚本自检 + 7 项集成测试，无跳过、无失败）：
+使用 `-Wall -Wextra` 编译全部目标（零错误、零警告），执行 17 项 CTest（10 项单元测试/脚本自检 + 7 项集成测试，无跳过、无失败）；GitHub Actions CI（`.github/workflows/ci.yml`）已同步配置为三路并行门禁：
 
 | 构建类型 | 编译选项 | CTest 结果 | 耗时 | Sanitizer / 备注 |
 |---|---|---|---|---|
-| **Release** | `-O2` | **17/17 PASS** | 99.73 s | 零警告；全部集成测试真实执行 |
-| **ASan + UBSan + LSan** | `-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1` | **17/17 PASS** | 99.93 s | `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`、`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`，零越界、零泄漏、零 UB |
-| **TSan** | `-fsanitize=thread -fno-omit-frame-pointer -g -O1` | **17/17 PASS** | 100.36 s | `setarch $(uname -m) -R` 下执行，零数据竞争报告 |
+| **Release** | `-O2` | **17/17 PASS** | 91.71 s | 零警告；CI 独立任务全量运行 |
+| **ASan + UBSan + LSan** | `-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1` | **17/17 PASS** | 91.96 s | `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`、`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`，零越界、零泄漏、零 UB |
+| **TSan** | `-fsanitize=thread -fno-omit-frame-pointer -g -O1` | **17/17 PASS** | 100.11 s | `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1` + `setarch $(uname -m) -R`，零数据竞争与锁序反转报告 |
 
 ### 单元测试明细
 
@@ -117,23 +117,65 @@ python3 tests/integration/stress_test.py -c 100 -f 10 -d 60 --probe-interval 1.0
 | **全链路处理 RTT** | 探针 RTT P50 | **1.928 ms** | 中位数往返时延保持在 2ms 以内 |
 | **全链路处理 RTT** | 探针 RTT P99 | **5.733 ms** | 高分位调度抖动下的全链路往返时延 |
 
+### 高并发零丢帧、极限饱和压测与 `v1.0.1` 同机对比（2026-11-29）
+
+为量化核心热路径优化（1024 桶 O(1) 无锁哈希索引、直连 `parse_ctx*`、RingBuffer 双段 `memcpy`、`packet_parser` 前导跳噪与批量读取、零 `snprintf` 分段组装、`g_waiters` 条件唤醒）的真实收益，在同一宿主机（AMD Ryzen 7 4800H，Release `-O2`，Mosquitto `2.0.18` 本地）对 `v1.0.1` 与当前版本执行同参 A/B 对比，并通过 `SIGUSR1` + `/proc/<pid>/stat` 采集网关侧闭环指标：
+
+#### A. 500 并发高负载零丢帧对比（`-c 500 -f 80 -b 4 -w 4 -d 15 --probe-interval 0.25`）
+
+| 指标 | `v1.0.1` | 当前版本 | 变化 / 闭环说明 |
+|---|---|---|---|
+| 客户端发送速率 | 37,983.8 帧/秒 | **37,648.2 帧/秒** | 目标 40,000 帧/秒，500 连接 100% 接入，0 发送错误 |
+| 网关 `SIGUSR1` 实测 `Δframes_ok` | —（无该接口） | **577,434 帧** | 与客户端 `577,376` 数据帧 + `58` 探针帧 **100.00% 逐帧一致** |
+| 队列与 MQTT 闭环计数 | — | `q_push=577,434` / `q_pop=577,434` / **`q_drop=0`** | `dl_ok=58`、`mqtt_pub=577,376`、`mqtt_ack=577,376`、`crc_err=0` |
+| `0x03` 探针成功率 | 100.0% (40/40) | **100.0% (58/58)** | 0 超时、0 错误 |
+| `0x03` 端到端 RTT 平均值 | 127.020 ms | **9.659 ms** | **-92.4%（快 13.1 倍）**，消除 epoll 每帧 O(N) 查表与跨模块锁竞争 |
+| `0x03` 端到端 RTT P50 | 101.939 ms | **5.821 ms** | **-94.3%（快 17.5 倍）** |
+| `0x03` 端到端 RTT P99 | 336.824 ms | **46.910 ms** | **-86.1%（快 7.2 倍）** |
+| 网关单万帧 CPU 耗时 | 727.93 ms | **667.16 ms** | **-8.3%**（进程总 CPU 占用 271.9% → 246.4%，`VmRSS = 8,944 kB`） |
+
+压测后执行 `bash tools/gateway_stats.sh <pid> <log_path>` 实测输出：
+
+```text
+=== Process Status (PID=19992) ===
+Name:	iot-gateway
+State:	S (sleeping)
+VmRSS:	    8944 kB
+Threads:	7
+OpenFDs:	13
+=== Latest Gateway Stats (/tmp/bench_head/logs/gateway.log) ===
+[2026-11-29 19:01:11] [INFO] [main.c:64] stats[sigusr1]: active=0 accepted=501 pool_rej=0 frames_ok=577434 crc_err=0 len_err=0 q_depth=0 q_push=577434 q_pop=577434 q_drop=0 dl_ok=58 dl_err=0 mqtt_pub=577376 mqtt_ack=577376 mqtt_cached=0 mqtt_evict=0
+```
+
+#### B. 500 并发不限频极限饱和对比（`-c 500 -f 0 -b 8 -w 4 -d 15`）
+
+| 指标 | `v1.0.1` | 当前版本 | 边界行为与瓶颈归因 |
+|---|---|---|---|
+| 客户端饱和打入速率 | 151,302.8 帧/秒 | **281,279.0 帧/秒** | **+85.9%（1.86 倍）**，累计打入 `5,043,584` 帧（0 连接失败） |
+| 网关实测解析总量 (`stats[shutdown]`) | — | **4,559,812 帧（~25.4 万帧/秒）** | `crc_err=0`、`len_err=0`，停机前排空已接收缓冲 |
+| 网关单万帧 CPU 耗时 | 224.66 ms | **131.69 ms** | **-41.4%**（单核等效占用 356.3%，跑满 epoll + 4 worker + MQTT 线程） |
+| 有界队列削峰 (`q_drop`) | — | 225,041 (4.9%) | 入站速率超出下游 `libmosquitto` 消化上限时，`task_queue(2048)` 主动拒入防堆膨胀 |
+| 过载期瞬时内存与恢复 | 18,500 kB | 310,988 kB（停机排空后干净释放） | `mosquitto_publish` 速率（~24.1 万条/秒）远超单 Broker TCP 消费速率，积压在 `libmosquitto` 内部待发链表；非网关内存泄漏（ASan/LSan 零泄漏） |
+
 ---
 
 ## 5. 复现命令
 
 ```bash
 # Release 构建 + 全量 CTest
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 ctest --test-dir build --output-on-failure
 
-# ASan + UBSan / TSan 回归
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1" && cmake --build build
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ctest --test-dir build --output-on-failure
+# ASan + UBSan + LSan / TSan 回归
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1" && cmake --build build-asan -j
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ctest --test-dir build-asan --output-on-failure
 
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-Wall -Wextra -fsanitize=thread -fno-omit-frame-pointer -g -O1" && cmake --build build
-setarch $(uname -m) -R ctest --test-dir build --output-on-failure
+cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-Wall -Wextra -fsanitize=thread -fno-omit-frame-pointer -g -O1" && cmake --build build-tsan -j
+TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 setarch $(uname -m) -R ctest --test-dir build-tsan --output-on-failure
 
-# 压测与 Soak
-python3 tests/integration/stress_test.py -c 100 -f 10 -d 60 --probe-interval 1.0 -r /tmp/stress_large.txt
+# 定频稳态 / 高并发闭环 / 极限饱和压测与 Soak
+python3 tests/integration/stress_test.py -c 100 -f 10 -d 60 --probe-interval 1.0 -r /tmp/stress_1k.txt
+python3 tests/integration/stress_test.py -c 500 -f 80 -b 4 -w 4 -d 15 --probe-interval 0.25 --gateway-pid <PID> -r /tmp/stress_40k.txt
+python3 tests/integration/stress_test.py -c 500 -f 0 -b 8 -w 4 -d 15 --gateway-pid <PID> -r /tmp/stress_sat.txt
 bash tests/scripts/run_soak.sh 30
 ```

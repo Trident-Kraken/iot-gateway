@@ -113,6 +113,9 @@ python3 tests/integration/stress_test.py -c 10 -f 10 -d 3
 
 # 大规模正式压测（100 连接 / 60s）
 python3 tests/integration/stress_test.py -c 100 -f 10 -d 60 -r /tmp/stress_large.txt
+
+# 高并发多进程压测 + 采集网关进程 CPU/RSS 与 SIGUSR1 闭环快照（--fps 0 为不限频饱和模式）
+python3 tests/integration/stress_test.py -c 500 -f 80 -b 4 -w 4 -d 15 --gateway-pid <pid> -r /tmp/stress_40k.txt
 ```
 
 历史压测数据见 [docs/test-report.md](test-report.md)。
