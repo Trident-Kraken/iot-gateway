@@ -175,7 +175,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=address
 
 - [架构设计](docs/architecture.md)：线程模型、锁粒度边界、陈旧事件防护、停机生命周期与可靠性矩阵
 - [协议设计](docs/protocol-design.md)：二进制帧布局、CRC16-CCITT-FALSE、五态拆包状态机与 `CMD_CONFIG` 下行
-- [设计权衡](docs/design-qa.md)：epoll ET、per-conn RingBuffer、self-pipe + generation 等关键技术决策
+- [设计决策与复盘](docs/design-decisions.md)：半解耦边界、self-pipe + generation、陈旧事件双重释放、多线程信号收敛与压测口径演进
 - [部署与运维](docs/deployment.md)：环境依赖、构建配置、`SIGUSR1` 统计快照与优雅停机
 - [测试报告](docs/test-report.md)：Release / ASan+UBSan+LSan / TSan 回归数据、30 分钟 soak 与 `0x03` RTT 基准
 - [抓包验证指南](docs/wireshark_guide.md)：`tshark` / Wireshark 验证 TCP 握手、自定义二进制帧与 MQTT 报文
